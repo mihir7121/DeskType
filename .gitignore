@@ -1,0 +1,10 @@
+.DS_Store
+.build/
+dist/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.mov
+*.mp4
+*.env
