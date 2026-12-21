@@ -68,6 +68,8 @@ struct Workspace: View {
                     Toggle("Guides", isOn: $model.guides)
                     Slider(value: $model.sensitivity, in: 0...1) { Text("Sensitivity") }
                         .frame(width: 190)
+                    Toggle("Auto-space", isOn: $model.autoSpace)
+                        .help("Add a space after a 0.85 second pause in camera typing")
                 } else if model.mode == .setup || model.mode == .calibrating {
                     Button(model.mode == .setup ? "Calibrate" : "Restart calibration") { model.calibrate() }
                         .buttonStyle(.borderedProminent)
@@ -97,6 +99,9 @@ struct Workspace: View {
                     }
                 }
                 Spacer()
+                Button("Space", systemImage: "space") { model.press("space") }
+                    .keyboardShortcut(.space, modifiers: [])
+                    .help("Tap either thumb, click here or press the spacebar")
                 Group {
                     Button("Clear") { model.typing.clear(); model.copied = false }
                     Button("Delete", systemImage: "delete.left") { model.press("⌫") }
@@ -144,14 +149,22 @@ struct Stage: View {
                     HStack(spacing: 6) {
                         Circle().fill(model.mode == .paused ? Color.orange : mint).frame(width: 7, height: 7)
                         Text(title.uppercased()).font(.system(size: 11, weight: .bold, design: .monospaced)).tracking(1.5)
+                        if model.ready && model.guides {
+                            Text(model.autoSpace ? "Pause briefly for Space" : "Tap either thumb for Space").font(.callout)
+                                .foregroundStyle(.white.opacity(0.85)).padding(.leading, 8)
+                        }
+                        if model.flash == "space" {
+                            Text("Space").font(.callout.bold()).foregroundStyle(ink)
+                                .padding(.horizontal, 8).background(mint, in: Capsule())
+                        }
                     }
                     transcript(width: area.size.width)
                 }
                 .padding(.horizontal, area.size.width * 0.065).padding(.top, area.size.height * 0.055)
                 if model.mode == .practice || (model.ready && model.guides) {
-                    ForEach(model.keyboard.keys) { key in
-                        keyView(key, scale: scale)
-                    }
+                    KeyGuides(layout: model.keyboard, scale: scale, practice: model.mode == .practice,
+                              flash: model.flash, press: model.press)
+                        .equatable()
                 }
                 if model.guides, let frame = model.frame {
                     Canvas { context, _ in
@@ -184,12 +197,34 @@ struct Stage: View {
             .textSelection(.enabled)
     }
 
-    private func keyView(_ key: Key, scale: CGFloat) -> some View {
-        let lit = model.flash == key.id
+}
+
+// Frame updates change the video and dots, but the keycaps only need to
+// redraw when the layout, size, mode or highlighted key changes.
+private struct KeyGuides: View, Equatable {
+    let layout: Keyboard
+    let scale: CGFloat
+    let practice: Bool
+    let flash: String
+    let press: (String) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.layout == rhs.layout && lhs.scale == rhs.scale &&
+            lhs.practice == rhs.practice && lhs.flash == rhs.flash
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(layout.keys) { key in keyView(key) }
+        }
+    }
+
+    private func keyView(_ key: Key) -> some View {
+        let lit = flash == key.id
         let height = key.height * scale
-        let practice = model.mode == .practice
+        let clickable = practice || key.id == "space"
         return Button {
-            if practice { model.press(key.id) }
+            if clickable { press(key.id) }
         } label: {
             Text(key.id)
                 .font(.system(size: height * (key.id == "space" ? 0.22 : 0.32), weight: .medium, design: .rounded))
@@ -205,7 +240,7 @@ struct Stage: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).allowsHitTesting(practice)
+        .buttonStyle(.plain).allowsHitTesting(clickable)
         .position(x: key.center.x * scale, y: key.center.y * scale)
     }
 }

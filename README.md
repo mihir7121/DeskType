@@ -22,13 +22,19 @@ Start in **Practice** and click the keys. Try a misspelling such as “hellp” 
 2. Choose the camera, click **Start camera**, and grant camera access. If the device is missing, connect it and refresh the list. If your wrists appear at the top, stop the camera, select **Rotate 180°**, and restart.
 3. Rest your left fingers on imaginary **A S D F** keys and your right fingers on **J K L ⌫**. Leave at least three key widths between your index fingers. Keep all eight fingers visible and gently spread.
 4. Click **Calibrate** and hold still until the progress bar fills. If it stalls, check the fingertip dots, increase the gap between your hands, or move the camera farther away.
-5. Start with slow, deliberate taps. Flex one finger toward a key and return it quickly. Use either thumb for space and the right pinky for delete. Increase **Sensitivity** for missed taps, decrease it for accidental ones. Moving the camera or shifting your hands calls for another calibration.
+5. Start with slow, deliberate taps. Flex one finger toward a key and return it quickly. Tap either thumb for Space and the right pinky for Delete. Increase **Sensitivity** for missed taps, decrease it for accidental ones. Moving the camera or shifting your hands calls for another calibration.
 6. Turn off **Guides** for a clear view. **Pause** stops typing while keeping the preview running. **Stop camera** ends capture and returns to practice.
+
+## Adding spaces
+
+With both hands in view, give either thumb a short flex and release it near its resting position. It doesn't need to reach the spacebar. A brief **Space** label confirms the tap, even when guides are hidden. You can also tap the on-screen spacebar with a finger, click **Space** below the preview, or press the Mac spacebar.
+
+If you prefer to pause between words, enable **Auto-space** after calibration. It adds a space after 0.85 seconds without another camera keystroke. A manual space, deletion, or pause in capture cancels the pending insertion. Leave it off if you often pause within a word.
 
 ## How it works
 
 - [Camera.swift](Sources/Camera.swift) uses AVFoundation and Vision to locate the fingertips and middle knuckle of each hand. Video frames stay in memory on your Mac. DeskType does not record video or send it to a server.
-- [Keyboard.swift](Sources/Keyboard.swift) averages 16 stable observations for the layout. It measures fingertip motion relative to each hand and treats a short excursion followed by a return as a tap. The key nearest the peak of the movement wins.
+- [Keyboard.swift](Sources/Keyboard.swift) averages 16 stable observations for the layout. It subtracts shared motion across fingertips and looks for a short movement followed by a reversal. The hands can register taps independently. Thumbs have a lower movement threshold and always map to Space. Other fingers select the key nearest their peak movement.
 - [Typing.swift](Sources/Typing.swift) checks English spelling on space and ranks suggestions by key distance. It can repair a nearby letter substitution. It cannot infer arbitrary missing words or reliably distinguish a tap from a similar gesture.
 - [Session.swift](Sources/Session.swift) and [DeskType.swift](Sources/DeskType.swift) coordinate camera state and the SwiftUI interface. The transcript stays in memory until you clear it or quit. Copying places it on the system clipboard.
 

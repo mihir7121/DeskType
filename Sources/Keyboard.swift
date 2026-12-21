@@ -21,7 +21,7 @@ struct Key: Identifiable {
     }
 }
 
-struct Keyboard {
+struct Keyboard: Equatable {
     static let practice = Keyboard(left: CGPoint(x: 410, y: 443),
                                    right: CGPoint(x: 870, y: 443), pitch: 91)
     let left: CGPoint
@@ -101,66 +101,119 @@ extension CGPoint {
     func distance(_ p: CGPoint) -> CGFloat { hypot(x - p.x, y - p.y) }
 }
 
-// A single overhead camera cannot measure desk contact. Look for a quick
-// flex and return relative to the palm, ignoring slow motion and hand travel.
+// Measure a short flex and reversal. Each hand can finish a tap in the
+// same frame, but two fingers moving together on one hand compete.
 struct TapDetector {
     private struct Stroke {
         let start: TimeInterval
-        let anchor: CGPoint
+        let palm: CGPoint
         var peak: CGFloat
         var target: CGPoint
     }
+
     private struct Track {
         var baseline: CGPoint
         var stroke: Stroke?
         var lastSeen: TimeInterval
+        var lastTap: TimeInterval = -.infinity
     }
-    private var tracks: [Int: Track] = [:]
-    private var lastHit: TimeInterval = 0
-    var threshold: CGFloat = 0.22
 
-    mutating func update(_ hands: [Hand], keyboard: Keyboard, now: TimeInterval) -> String? {
-        var hits: [(String, CGFloat)] = []
+    private struct Hit {
+        let id: Int
+        let key: String
+        let start: TimeInterval
+        let strength: CGFloat
+    }
+
+    private var tracks: [Int: Track] = [:]
+    private var lastHandTap: [Int: TimeInterval] = [:]
+    private var lastSpace: TimeInterval = -.infinity
+    var threshold: CGFloat = 0.2
+
+    mutating func update(_ hands: [Hand], keyboard: Keyboard, now: TimeInterval) -> [String] {
+        var hits: [Int: Hit] = [:]
         let pitch = keyboard.pitch
         for hand in hands {
             let side = hand.palm.x < keyboard.split ? 0 : 1
-            for (finger, tip) in hand.tips {
+            let relative = hand.tips.mapValues { $0 - hand.palm }
+            // An unstable knuckle shifts every relative fingertip together.
+            // Remove the shared component without averaging away a single tap.
+            let offsets = relative.compactMap { finger, point -> CGPoint? in
+                guard let t = tracks[side * 5 + finger.rawValue],
+                      now - t.lastSeen < 0.15, t.stroke == nil else { return nil }
+                return point - t.baseline
+            }
+            var drift = CGPoint.zero
+            if offsets.count >= 3 {
+                let middle = offsets.count / 2
+                drift = CGPoint(x: offsets.map(\.x).sorted()[middle], y: offsets.map(\.y).sorted()[middle])
+            }
+
+            for finger in Finger.allCases {
+                guard let tip = hand.tips[finger], let point = relative[finger] else { continue }
                 let id = side * 5 + finger.rawValue
-                let relative = CGPoint(x: tip.x - hand.palm.x, y: tip.y - hand.palm.y)
-                guard var track = tracks[id], now - track.lastSeen < 0.16 else {
-                    tracks[id] = Track(baseline: relative, lastSeen: now)
+                guard var track = tracks[id], now - track.lastSeen < 0.15 else {
+                    tracks[id] = Track(baseline: point, lastSeen: now)
                     continue
                 }
                 track.lastSeen = now
-                let delta = relative.distance(track.baseline) / pitch
-                if var stroke = track.stroke {
+                let thumb = finger == .thumb
+                let trigger = thumb ? max(0.085, threshold * 0.64) : threshold
+                let limit: CGFloat = thumb ? 1.1 : 1.65
+                let delta = (point - drift).distance(track.baseline) / pitch
+                let handAge = now - (lastHandTap[side] ?? -.infinity)
+                if now - track.lastTap < 0.105 || handAge < 0.045 {
+                    track.stroke = nil
+                    track.baseline = point
+                } else if var stroke = track.stroke {
                     let age = now - stroke.start
-                    if age > 0.32 || delta > 0.95 || hand.palm.distance(stroke.anchor) > pitch * 0.48 {
+                    if age > 0.38 || delta > limit || hand.palm.distance(stroke.palm) > pitch * 0.6 {
                         track.stroke = nil
-                        track.baseline = relative
-                    } else if delta < stroke.peak * 0.5 {
-                        if age >= 0.025, let key = keyboard.nearest(stroke.target),
-                           (finger == .thumb) == (key.id == "space") {
-                            hits.append((key.id, stroke.peak))
+                        track.baseline = point
+                    } else if delta <= stroke.peak * 0.66 {
+                        // Thumbs only type space. Their natural resting positions
+                        // rarely coincide with the center of the drawn spacebar.
+                        let key = thumb ? "space" : keyboard.nearest(stroke.target)?.id
+                        if age >= 0.015, let key, key != "space" || now - lastSpace >= 0.16 {
+                            let hit = Hit(id: id, key: key, start: stroke.start, strength: stroke.peak)
+                            if hit.strength > (hits[side]?.strength ?? 0) { hits[side] = hit }
                         }
                         track.stroke = nil
-                        track.baseline = relative
+                        // Keep the resting baseline until the finger settles.
                     } else if delta > stroke.peak {
                         stroke.peak = delta
                         stroke.target = tip
                         track.stroke = stroke
                     }
-                } else if delta > threshold && delta < 0.95 {
-                    track.stroke = Stroke(start: now, anchor: hand.palm, peak: delta, target: tip)
+                } else if delta >= trigger && delta < limit {
+                    track.stroke = Stroke(start: now, palm: hand.palm, peak: delta, target: tip)
                 } else {
-                    track.baseline.x += (relative.x - track.baseline.x) * 0.4
-                    track.baseline.y += (relative.y - track.baseline.y) * 0.4
+                    let weight: CGFloat = delta >= limit ? 1 : 0.28
+                    track.baseline.x += (point.x - track.baseline.x) * weight
+                    track.baseline.y += (point.y - track.baseline.y) * weight
                 }
                 tracks[id] = track
             }
         }
-        guard now - lastHit > 0.12, let hit = hits.max(by: { $0.1 < $1.1 }) else { return nil }
-        lastHit = now
-        return hit.0
+        var keys: [String] = []
+        for hit in hits.values.sorted(by: { ($0.start, $0.id) < ($1.start, $1.id) }) {
+            let side = hit.id / 5
+            lastHandTap[side] = now
+            tracks[hit.id]?.lastTap = now
+            // Cancel secondary motion even when the next frame is slow.
+            for id in (side * 5)..<(side * 5 + 5) { tracks[id]?.stroke = nil }
+            if hit.key == "space" {
+                guard now - lastSpace >= 0.16 else { continue }
+                lastSpace = now
+            }
+            keys.append(hit.key)
+        }
+        return keys
+    }
+}
+
+private extension CGPoint {
+    static func - (lhs: CGPoint, rhs: CGPoint) -> CGPoint {
+        CGPoint(x: lhs.x - rhs.x, y: lhs.y - rhs.y)
     }
 }

@@ -8,13 +8,18 @@ final class Session: ObservableObject {
     @Published var devices = [AVCaptureDevice]()
     @Published var selection = ""
     @Published var rotate = false
-    @Published var mode = Mode.practice
+    @Published var mode = Mode.practice {
+        didSet { if mode != .typing { pendingSpace?.cancel() } }
+    }
     @Published var message: String?
     @Published var frame: Frame?
     @Published var keyboard: Keyboard = .practice
     @Published var typing = Typing()
     @Published var guides = true
     @Published var sensitivity = 0.5
+    @Published var autoSpace = false {
+        didSet { pendingSpace?.cancel() }
+    }
     @Published var progress = 0.0
     @Published var flash = ""
     @Published var copied = false
@@ -22,6 +27,7 @@ final class Session: ObservableObject {
     private var generation = 0
     private var calibration = Calibration()
     private var detector = TapDetector()
+    private var pendingSpace: Task<Void, Never>?
     private var flashID = 0
 
     var active: Bool { mode != .practice }
@@ -95,13 +101,26 @@ final class Session: ObservableObject {
             }
             progress = calibration.progress
         case .typing:
-            detector.threshold = 0.34 - sensitivity * 0.22
-            if let key = detector.update(next.hands, keyboard: keyboard, now: next.time) { press(key) }
+            detector.threshold = 0.30 - sensitivity * 0.20
+            for key in detector.update(next.hands, keyboard: keyboard, now: next.time) {
+                if autoSpace, key == "space", typing.text.last == " " { continue }
+                press(key)
+                if autoSpace, key != "space", key != "⌫" {
+                    pendingSpace = Task { [weak self] in
+                        do { try await Task.sleep(for: .milliseconds(850)) }
+                        catch { return }
+                        guard !Task.isCancelled, let self, self.mode == .typing,
+                              self.autoSpace, !self.typing.text.isEmpty else { return }
+                        self.press("space")
+                    }
+                }
+            }
         default: break
         }
     }
 
     func press(_ key: String) {
+        pendingSpace?.cancel()
         typing.press(key)
         copied = false
         flash = key
